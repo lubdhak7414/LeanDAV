@@ -197,15 +197,14 @@ function handle_upload_action(string $full_path, string $path, array $config): v
         echo 'Invalid filename';
         return;
     }
-    if (is_dir($full_path) || substr($full_path, -1) === '/') {
-        $full_path = rtrim($full_path, '/') . '/' . $safe_name;
+    // The path is always a folder. Anything else would write the upload over
+    // an existing file, or create a file with the missing folder's name.
+    if (!is_dir($full_path)) {
+        http_response_code(409);
+        echo 'Target folder does not exist';
+        return;
     }
-
-    // Ensure target directory exists
-    $target_dir = dirname($full_path);
-    if (!is_dir($target_dir)) {
-        mkdir($target_dir, 0755, true);
-    }
+    $full_path = rtrim($full_path, '/') . '/' . $safe_name;
 
     // Move uploaded file
     if (move_uploaded_file($file['tmp_name'], $full_path)) {
@@ -278,9 +277,14 @@ function handle_chunk_upload_action(string $full_path, string $path, array $conf
 
 
     // Resolve target path
-    if (is_dir($full_path) || substr($full_path, -1) === '/') {
-        $full_path = rtrim($full_path, '/') . '/' . $safe_name;
+    // The path is always a folder. Anything else would write the upload over
+    // an existing file, or create a file with the missing folder's name.
+    if (!is_dir($full_path)) {
+        http_response_code(409);
+        echo 'Target folder does not exist';
+        return;
     }
+    $full_path = rtrim($full_path, '/') . '/' . $safe_name;
 
     // Use a temp directory for chunks: data/.chunks/<upload_id>/
     // Keyed on the target path so same-named files in other folders don't mix
@@ -321,11 +325,6 @@ function handle_chunk_upload_action(string $full_path, string $path, array $conf
     }
 
     // All chunks received — assemble final file
-    $target_dir = dirname($full_path);
-    if (!is_dir($target_dir)) {
-        mkdir($target_dir, 0755, true);
-    }
-
     // Assemble beside the target and swap in only once complete
     $tmp_path = $full_path . '.part.' . bin2hex(random_bytes(8));
     $final = @fopen($tmp_path, 'wb');
@@ -348,8 +347,10 @@ function handle_chunk_upload_action(string $full_path, string $path, array $conf
 
     $ok = $written === $total_size && rename($tmp_path, $full_path);
 
-    foreach (glob($chunk_dir . '/*') as $cpath) {
-        unlink($cpath);
+    // Not glob(): a storage path containing "[" would match nothing, and the
+    // chunks left behind would be mixed into the next upload of this file.
+    foreach (array_diff(scandir($chunk_dir), ['.', '..']) as $cname) {
+        unlink($chunk_dir . '/' . $cname);
     }
     rmdir($chunk_dir);
 

@@ -49,7 +49,7 @@ function handle_move(array $config, string $path): void {
     // Check if source is locked
     if (is_locked($path, $config['lock_dir'])) {
         $if_header = $_SERVER['HTTP_IF'] ?? '';
-        if (empty($if_header)) {
+        if (!validate_lock_token($path, $if_header, $config['lock_dir'])) {
             dav_error(423, 'Locked');
             return;
         }
@@ -58,7 +58,7 @@ function handle_move(array $config, string $path): void {
     // Check if destination is locked
     if (is_locked($dest_path, $config['lock_dir'])) {
         $if_header = $_SERVER['HTTP_IF'] ?? '';
-        if (empty($if_header)) {
+        if (!validate_lock_token($dest_path, $if_header, $config['lock_dir'])) {
             dav_error(423, 'Locked');
             return;
         }

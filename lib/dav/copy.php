@@ -46,11 +46,23 @@ function handle_copy(array $config, string $path): void {
         return;
     }
 
-    // Perform copy
+    // Check if destination is locked
+    if (is_locked($dest_path, $config['lock_dir'])
+        && !validate_lock_token($dest_path, $_SERVER['HTTP_IF'] ?? '', $config['lock_dir'])) {
+        dav_error(423, 'Locked');
+        return;
+    }
+
+    // Perform copy. A client may delete the source after a success response,
+    // so a failed copy must not be reported as one.
     if (is_dir($path)) {
-        recursive_copy($path, $dest_path);
+        $ok = recursive_copy($path, $dest_path);
     } else {
-        copy($path, $dest_path);
+        $ok = !is_dir($dest_path) && copy($path, $dest_path);
+    }
+    if (!$ok) {
+        dav_error(500, 'Internal Server Error');
+        return;
     }
 
     http_response_code(201);
@@ -62,12 +74,13 @@ function handle_copy(array $config, string $path): void {
  *
  * @param string $source Source directory
  * @param string $dest Destination directory
- * @return void
+ * @return bool True if everything was copied
  */
-function recursive_copy(string $source, string $dest): void {
-    if (!is_dir($dest)) {
-        mkdir($dest, 0755, true);
+function recursive_copy(string $source, string $dest): bool {
+    if (!is_dir($dest) && !mkdir($dest, 0755, true)) {
+        return false;
     }
+    $ok = true;
 
     $items = new RecursiveIteratorIterator(
         new RecursiveDirectoryIterator($source, RecursiveDirectoryIterator::SKIP_DOTS),
@@ -83,10 +96,12 @@ function recursive_copy(string $source, string $dest): void {
 
         if ($item->isDir()) {
             if (!is_dir($target)) {
-                mkdir($target, 0755, true);
+                $ok = mkdir($target, 0755, true) && $ok;
             }
         } else {
-            copy($item->getRealPath(), $target);
+            $ok = copy($item->getPathname(), $target) && $ok;
         }
     }
+
+    return $ok;
 }

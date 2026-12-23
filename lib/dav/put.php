@@ -89,7 +89,11 @@ function handle_put(array $config, string $path): void {
 
     // Atomic rename
     $existed = file_exists($path);
-    rename($tmpfile, $path);
+    if (!rename($tmpfile, $path)) {
+        unlink($tmpfile);
+        dav_error(500, 'Internal Server Error');
+        return;
+    }
 
     http_response_code($existed ? 204 : 201);
     header('Content-Length: 0');
