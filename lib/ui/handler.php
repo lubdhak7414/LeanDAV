@@ -13,7 +13,7 @@
  */
 function handle_ui_request(array $config): void {
     $action = $_GET['action'] ?? null;
-    $path = ui_resolve_get_path($_GET['path'] ?? '/');
+    $path = $_GET['path'] ?? '/';
 
     // Handle UI actions
     if ($action) {
@@ -56,24 +56,18 @@ function handle_ui_action(array $config, string $action, string $path): void {
 
     // Validate path via traversal protection
     $storage = rtrim($config['storage_path'], '/');
-    $resolved = resolve_path($path, $config['storage_path']);
-    if ($resolved === false && $action !== 'mkdir') {
+    $full_path = resolve_fs_path($path, $config['storage_path']);
+    if ($full_path === false) {
         http_response_code(403);
         echo 'Forbidden';
         return;
     }
-    // For mkdir, validate path stays within storage even if target doesn't exist yet
-    if ($resolved === false && $action === 'mkdir') {
-        $storage_real = realpath($storage);
-        $check_path = $storage . '/' . ltrim($path, '/');
-        $normalized = realpath(dirname($check_path));
-        if ($storage_real === false || $normalized === false || !str_starts_with($normalized, $storage_real)) {
-            http_response_code(403);
-            echo 'Forbidden';
-            return;
-        }
+
+    if (in_array($action, ['delete', 'rename']) && is_storage_root($full_path, $storage)) {
+        http_response_code(403);
+        echo 'Forbidden';
+        return;
     }
-    $full_path = $resolved !== false ? $resolved : $storage . '/' . ltrim($path, '/');
 
     switch ($action) {
         case 'download':
@@ -266,7 +260,8 @@ function handle_chunk_upload_action(string $full_path, string $path, array $conf
     $total_chunks = isset($_POST['total_chunks']) ? (int) $_POST['total_chunks'] : 0;
     $total_size = isset($_POST['total_size']) ? (int) $_POST['total_size'] : 0;
 
-    if ($file_name === '' || $chunk_idx < 0 || $total_chunks < 1 || $total_size < 1) {
+    if ($file_name === '' || $chunk_idx < 0 || $total_chunks < 1
+        || $chunk_idx >= $total_chunks || $total_chunks > 100000 || $total_size < 1) {
         http_response_code(400);
         echo 'Missing chunk parameters';
         return;
@@ -288,7 +283,8 @@ function handle_chunk_upload_action(string $full_path, string $path, array $conf
     }
 
     // Use a temp directory for chunks: data/.chunks/<upload_id>/
-    $upload_id = preg_replace('/[^a-zA-Z0-9_-]/', '', $file_name . '_' . $total_size);
+    // Keyed on the target path so same-named files in other folders don't mix
+    $upload_id = sha1($full_path . "\0" . $total_size);
     $chunk_dir = $config['storage_path'] . '/.chunks/' . $upload_id;
 
     if (!is_dir($chunk_dir)) {
@@ -330,33 +326,39 @@ function handle_chunk_upload_action(string $full_path, string $path, array $conf
         mkdir($target_dir, 0755, true);
     }
 
-    $final = @fopen($full_path, 'wb');
+    // Assemble beside the target and swap in only once complete
+    $tmp_path = $full_path . '.part.' . bin2hex(random_bytes(8));
+    $final = @fopen($tmp_path, 'wb');
     if (!$final) {
         http_response_code(500);
         echo 'Failed to create final file';
         return;
     }
 
+    $written = 0;
     for ($i = 0; $i < $total_chunks; $i++) {
-        $cpath = $chunk_dir . '/' . $i;
-        $cf = @fopen($cpath, 'rb');
+        $cf = @fopen($chunk_dir . '/' . $i, 'rb');
         if (!$cf) {
-            fclose($final);
-            http_response_code(500);
-            echo 'Failed to read chunk ' . $i;
-            return;
+            break;
         }
-        while (!feof($cf)) {
-            fwrite($final, fread($cf, 8192));
-        }
+        $written += (int) stream_copy_to_stream($cf, $final);
         fclose($cf);
-        unlink($cpath); // clean up chunk
     }
-
     fclose($final);
 
-    // Remove chunk directory
+    $ok = $written === $total_size && rename($tmp_path, $full_path);
+
+    foreach (glob($chunk_dir . '/*') as $cpath) {
+        unlink($cpath);
+    }
     rmdir($chunk_dir);
+
+    if (!$ok) {
+        @unlink($tmp_path);
+        http_response_code(500);
+        echo 'Failed to assemble file';
+        return;
+    }
 
     log_request($config, 'UPLOAD', $path . '/' . $safe_name, 201);
     http_response_code(201);
@@ -512,17 +514,8 @@ function handle_zip_download_action(string $full_path, string $path, array $conf
 
     $added = 0;
     foreach ($paths as $relPath) {
-        $relPath = trim($relPath, '/');
-        $item_full = resolve_path('/' . $relPath, $config['storage_path']);
+        $item_full = resolve_fs_path(trim($relPath, '/'), $config['storage_path']);
         if ($item_full === false) {
-            $item_full = $storage . '/' . $relPath;
-            if (!file_exists($item_full)) continue;
-        }
-
-        // Security: ensure resolved path is inside storage
-        $storage_real = realpath($storage);
-        $item_real = realpath($item_full);
-        if ($storage_real === false || $item_real === false || !str_starts_with($item_real, $storage_real)) {
             continue;
         }
 
@@ -537,6 +530,9 @@ function handle_zip_download_action(string $full_path, string $path, array $conf
                 RecursiveIteratorIterator::LEAVES_ONLY
             );
             foreach ($iterator as $file) {
+                if ($file->isLink()) {
+                    continue;
+                }
                 $relative = substr($file->getPathname(), strlen($item_full) + 1);
                 $zip->addFile($file->getPathname(), $dir_name . $relative);
                 $added++;
@@ -608,14 +604,6 @@ function handle_unzip_action(string $full_path, string $path, array $config): vo
         return;
     }
 
-    $storage_real = realpath(rtrim($config['storage_path'], '/'));
-    $file_real = realpath($full_path);
-    if ($storage_real === false || $file_real === false || !str_starts_with($file_real, $storage_real)) {
-        http_response_code(403);
-        echo 'Forbidden';
-        return;
-    }
-
     if ($ext === 'zip') {
         $zip = new ZipArchive();
         if ($zip->open($full_path) !== true) {
@@ -627,24 +615,29 @@ function handle_unzip_action(string $full_path, string $path, array $config): vo
         $zip->close();
     } else {
         $extract_to = dirname($full_path);
-        $cmd = null;
-        if ($ext === 'gz' || $ext === 'tar') {
-            $cmd = 'tar -xzf ' . escapeshellarg($full_path) . ' -C ' . escapeshellarg($extract_to) . ' 2>&1';
-        } elseif ($ext === 'bz2') {
-            $cmd = 'tar -xjf ' . escapeshellarg($full_path) . ' -C ' . escapeshellarg($extract_to) . ' 2>&1';
+        // Links in an archive can point outside storage, so refuse them
+        $listing = [];
+        $return_code = 0;
+        exec('tar -tvf ' . escapeshellarg($full_path) . ' 2>/dev/null', $listing, $return_code);
+        if ($return_code !== 0) {
+            http_response_code(500);
+            echo 'Extraction failed: unreadable archive';
+            return;
         }
-        if ($cmd) {
-            $output = [];
-            $return_code = 0;
-            exec($cmd, $output, $return_code);
-            if ($return_code !== 0) {
-                http_response_code(500);
-                echo 'Extraction failed: ' . implode("\n", $output);
+        foreach ($listing as $line) {
+            if ($line !== '' && ($line[0] === 'l' || $line[0] === 'h')) {
+                http_response_code(400);
+                echo 'Archive contains links and was not extracted';
                 return;
             }
-        } else {
+        }
+
+        // tar detects gzip and bzip2 by itself; -z broke plain .tar files
+        $output = [];
+        exec('tar -xf ' . escapeshellarg($full_path) . ' -C ' . escapeshellarg($extract_to) . ' 2>&1', $output, $return_code);
+        if ($return_code !== 0) {
             http_response_code(500);
-            echo 'Extraction not supported on this server';
+            echo 'Extraction failed';
             return;
         }
     }

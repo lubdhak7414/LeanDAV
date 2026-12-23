@@ -6,7 +6,9 @@ RUN a2enmod rewrite headers
 # Install required PHP extensions
 RUN apt-get update && apt-get install -y \
     libxml2-dev \
-    && docker-php-ext-install fileinfo xmlwriter dom \
+    libzip-dev \
+    && docker-php-ext-install fileinfo xmlwriter dom zip \
+    && cp "$PHP_INI_DIR/php.ini-production" "$PHP_INI_DIR/php.ini" \
     && rm -rf /var/lib/apt/lists/*
 
 # Set working directory
@@ -54,7 +56,7 @@ EXPOSE 80
 
 # Healthcheck
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
-    CMD curl -sf http://localhost/ -o /dev/null || exit 1
+    CMD curl -s -o /dev/null -w '%{http_code}' http://localhost/ | grep -qE '^(200|401)$' || exit 1
 
 # Start Apache
 CMD ["apache2-foreground"]

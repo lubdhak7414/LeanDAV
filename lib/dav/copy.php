@@ -33,6 +33,12 @@ function handle_copy(array $config, string $path): void {
         return;
     }
 
+    // Copying a resource onto or into itself would recurse or do nothing
+    if (path_within($dest_path, $path)) {
+        dav_error(403, 'Forbidden');
+        return;
+    }
+
     // Check if destination already exists
     $overwrite = $_SERVER['HTTP_OVERWRITE'] ?? 'T';
     if (file_exists($dest_path) && strtoupper($overwrite) !== 'T') {
@@ -69,7 +75,11 @@ function recursive_copy(string $source, string $dest): void {
     );
 
     foreach ($items as $item) {
-        $target = $dest . '/' . $item->getRelativePathname();
+        if ($item->isLink()) {
+            continue;
+        }
+
+        $target = $dest . '/' . $items->getSubPathname();
 
         if ($item->isDir()) {
             if (!is_dir($target)) {

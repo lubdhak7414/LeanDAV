@@ -14,14 +14,13 @@ server {
     client_body_buffer_size 16k;
     client_body_temp_path /var/cache/nginx/client_temp;
 
+    # Every request goes to the front controller, so that uploading, reading
+    # or renaming files ending in .php works and nothing else is ever executed.
     location / {
-        try_files $uri $uri/ /index.php$is_args$args;
-    }
-
-    location ~ \.php$ {
         fastcgi_pass unix:/run/php/php8.2-fpm.sock;
-        fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
         include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME $document_root/index.php;
+        fastcgi_param SCRIPT_NAME /index.php;
 
         # Pass WebDAV headers to PHP
         fastcgi_param HTTP_DEPTH $http_depth;
@@ -31,11 +30,5 @@ server {
         fastcgi_param HTTP_OVERWRITE $http_overwrite;
         fastcgi_param HTTP_IF_NONE_MATCH $http_if_none_match;
         fastcgi_param HTTP_RANGE $http_range;
-    }
-
-    # Block direct access to data directory
-    location /data/ {
-        deny all;
-        return 404;
     }
 }

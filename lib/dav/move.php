@@ -33,6 +33,12 @@ function handle_move(array $config, string $path): void {
         return;
     }
 
+    if (is_storage_root($path, $config['storage_path'])
+        || is_storage_root($dest_path, $config['storage_path'])) {
+        dav_error(403, 'Forbidden');
+        return;
+    }
+
     // Check if destination already exists
     $overwrite = $_SERVER['HTTP_OVERWRITE'] ?? 'T';
     if (file_exists($dest_path) && strtoupper($overwrite) !== 'T') {

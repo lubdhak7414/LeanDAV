@@ -13,6 +13,12 @@
  * @return void
  */
 function handle_put(array $config, string $path): void {
+    // A file cannot replace a collection
+    if (is_dir($path)) {
+        dav_error(405, 'Method Not Allowed');
+        return;
+    }
+
     // Check if resource is locked
     if (is_locked($path, $config['lock_dir'])) {
         // Check for valid If header
@@ -22,7 +28,7 @@ function handle_put(array $config, string $path): void {
             return;
         }
         // Validate lock token
-        if (!validate_lock_token($path, $if_header)) {
+        if (!validate_lock_token($path, $if_header, $config['lock_dir'])) {
             dav_error(423, 'Locked');
             return;
         }
@@ -55,15 +61,31 @@ function handle_put(array $config, string $path): void {
 
     // Streaming byte counter — no size limit for WebDAV (php://input streams directly)
     $written = 0;
+    $failed = false;
 
     while (!feof($in)) {
         $chunk = fread($in, 8192);
+        if ($chunk === false || fwrite($out, $chunk) !== strlen($chunk)) {
+            $failed = true;
+            break;
+        }
         $written += strlen($chunk);
-        fwrite($out, $chunk);
     }
 
     fclose($in);
-    fclose($out);
+    $failed = !fclose($out) || $failed;
+
+    // An interrupted upload or full disk must not replace the existing file.
+    // macOS Finder sends chunked bodies with X-Expected-Entity-Length.
+    $expected = $_SERVER['CONTENT_LENGTH'] ?? '';
+    if ($expected === '') {
+        $expected = $_SERVER['HTTP_X_EXPECTED_ENTITY_LENGTH'] ?? '';
+    }
+    if ($failed || ($expected !== '' && $written !== (int) $expected)) {
+        unlink($tmpfile);
+        dav_error($failed ? 507 : 400, $failed ? 'Insufficient Storage' : 'Bad Request');
+        return;
+    }
 
     // Atomic rename
     $existed = file_exists($path);

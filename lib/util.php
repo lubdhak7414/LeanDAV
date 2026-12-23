@@ -6,52 +6,68 @@
  */
 
 /**
- * Resolve path with traversal protection.
- * 
- * @param string $uri Request URI
+ * Resolve a request URI or Destination header with traversal protection.
+ *
+ * @param string $uri Request URI (path or absolute URL, percent-encoded)
  * @param string $storage Storage path
  * @return string|false Real path or false if path escapes storage
  */
 function resolve_path(string $uri, string $storage) {
-    // Remove query string and decode
-    $path = parse_url($uri, PHP_URL_PATH);
-    if ($path === false) {
+    // Not parse_url(): it reads "//folder/file" as host "folder", which
+    // turns a request for a sub-folder into a request for the storage root.
+    $path = preg_replace('~^[a-z][a-z0-9+.-]*://[^/]*~i', '', $uri);
+    $path = substr($path, 0, strcspn($path, '?#'));
+
+    return resolve_fs_path(rawurldecode($path), $storage);
+}
+
+/**
+ * Resolve an already-decoded path relative to storage.
+ *
+ * @param string $path Decoded path
+ * @param string $storage Storage path
+ * @return string|false Real path or false if path escapes storage
+ */
+function resolve_fs_path(string $path, string $storage) {
+    $storage_real = realpath($storage);
+    if ($storage_real === false || str_contains($path, "\0")) {
         return false;
     }
-    
-    // Decode URL encoding
-    $path = rawurldecode($path);
-    
-    // Remove leading slash
-    $path = ltrim($path, '/');
-    
-    // Build full path
-    $full_path = rtrim($storage, '/') . '/' . $path;
-    
+
+    $full_path = rtrim($storage, '/') . '/' . ltrim($path, '/');
+
     // Normalize path (resolve . and ..)
     $real = realpath($full_path);
 
     if ($real !== false) {
         // Path exists — verify it's inside storage
-        $storage_real = realpath($storage);
-        if ($storage_real === false || strpos($real, $storage_real) !== 0) {
-            return false;
-        }
-        return $real;
+        return path_within($real, $storage_real) ? $real : false;
     }
 
     // Path doesn't exist yet (new resource) — verify parent is inside storage
-    $parent = dirname($full_path);
-    $parent_real = realpath($parent);
-    $storage_real = realpath($storage);
-    if ($parent_real === false || $storage_real === false) {
-        return false;
-    }
-    if (strpos($parent_real, $storage_real) !== 0) {
+    $parent_real = realpath(dirname($full_path));
+    $name = basename($full_path);
+    if ($parent_real === false || !path_within($parent_real, $storage_real)
+        || $name === '..' || is_link($full_path)) {
         return false;
     }
 
-    return $full_path;
+    return $parent_real . '/' . $name;
+}
+
+/**
+ * True if $path is $dir or lies below it. Both must be normalized.
+ */
+function path_within(string $path, string $dir): bool {
+    return $path === $dir || str_starts_with($path, rtrim($dir, '/') . '/');
+}
+
+/**
+ * True if $path is the storage directory itself.
+ */
+function is_storage_root(string $path, string $storage): bool {
+    $real = realpath($path);
+    return $real !== false && $real === realpath($storage);
 }
 
 /**

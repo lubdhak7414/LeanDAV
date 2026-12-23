@@ -19,6 +19,12 @@ function handle_delete(array $config, string $path): void {
         return;
     }
 
+    // Never delete the storage root itself
+    if (is_storage_root($path, $config['storage_path'])) {
+        dav_error(403, 'Forbidden');
+        return;
+    }
+
     // Check if resource is locked
     if (is_locked($path, $config['lock_dir'])) {
         // Check for valid If header
@@ -28,7 +34,7 @@ function handle_delete(array $config, string $path): void {
             return;
         }
         // Validate lock token
-        if (!validate_lock_token($path, $if_header)) {
+        if (!validate_lock_token($path, $if_header, $config['lock_dir'])) {
             dav_error(423, 'Locked');
             return;
         }
@@ -58,10 +64,11 @@ function recursive_delete(string $path): void {
     );
 
     foreach ($items as $item) {
-        if ($item->isDir()) {
-            rmdir($item->getRealPath());
+        // Remove symlinks themselves, never what they point to
+        if ($item->isDir() && !$item->isLink()) {
+            rmdir($item->getPathname());
         } else {
-            unlink($item->getRealPath());
+            unlink($item->getPathname());
         }
     }
 

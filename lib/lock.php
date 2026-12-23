@@ -268,14 +268,14 @@ function gc_locks(string $lock_dir): void {
  * 
  * @param string $path Resource path
  * @param string $if_header If header value
+ * @param string $lock_dir Lock directory
  * @return bool True if lock token is valid
  */
-function validate_lock_token(string $path, string $if_header): bool {
+function validate_lock_token(string $path, string $if_header, string $lock_dir): bool {
     if (empty($if_header)) {
         return false;
     }
     
-    $lock_dir = dirname(__DIR__) . '/data/.locks/';
     $lock_file = $lock_dir . md5($path) . '.lock';
     
     if (!file_exists($lock_file)) {
