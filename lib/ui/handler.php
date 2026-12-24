@@ -648,8 +648,14 @@ function handle_unzip_action(string $full_path, string $path, array $config): vo
             $zip->close();
             return;
         }
-        $zip->extractTo(dirname($full_path));
+        // Fails for password-protected archives, among other things
+        $extracted = @$zip->extractTo(dirname($full_path));
         $zip->close();
+        if (!$extracted) {
+            http_response_code(422);
+            echo 'Extraction failed: the archive is password-protected or damaged';
+            return;
+        }
     } else {
         $extract_to = dirname($full_path);
         // Links in an archive can point outside storage, so refuse them
@@ -661,10 +667,18 @@ function handle_unzip_action(string $full_path, string $path, array $config): vo
             echo 'Extraction failed: unreadable archive';
             return;
         }
+        // tar lists nothing, and succeeds, for a .gz or .bz2 of a single file
+        if (!$listing) {
+            http_response_code(400);
+            echo 'Not a tar archive: nothing to extract';
+            return;
+        }
+        // Only files and folders: links can point outside storage, and reading
+        // a named pipe never returns
         foreach ($listing as $line) {
-            if ($line !== '' && ($line[0] === 'l' || $line[0] === 'h')) {
+            if ($line !== '' && $line[0] !== '-' && $line[0] !== 'd') {
                 http_response_code(400);
-                echo 'Archive contains links and was not extracted';
+                echo 'Archive contains links or special files and was not extracted';
                 return;
             }
         }

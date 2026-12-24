@@ -232,7 +232,7 @@ function render_dashboard(array $config, string $path): void {
                             $is_dir = $meta['is_dir'];
                             $entry_url = rtrim($path, '/') . '/' . $entry;
                             if ($is_dir) $entry_url .= '/';
-                            $is_zip = !$is_dir && in_array($meta['ext'], ['zip', 'gz', 'tar', 'bz2', '7z']);
+                            $is_zip = !$is_dir && in_array($meta['ext'], ['zip', 'gz', 'tar', 'bz2']);
                             ?>
                             <div class="file-item"
                                  data-path="<?php echo htmlspecialchars($entry_url); ?>"
