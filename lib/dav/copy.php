@@ -29,7 +29,9 @@ function handle_copy(array $config, string $path): void {
     // Resolve destination path
     $dest_path = resolve_path($destination, $config['storage_path']);
     if ($dest_path === false) {
-        dav_error(403, 'Forbidden');
+        is_missing_parent($destination, $config['storage_path'])
+            ? dav_error(409, 'Conflict')
+            : dav_error(403, 'Forbidden');
         return;
     }
 
