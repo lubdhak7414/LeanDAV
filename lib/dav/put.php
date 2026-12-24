@@ -34,6 +34,11 @@ function handle_put(array $config, string $path): void {
         }
     }
 
+    if (!put_preconditions_hold($path)) {
+        dav_error(412, 'Precondition Failed');
+        return;
+    }
+
     // Ensure parent directory exists
     $parent = dirname($path);
     if (!is_dir($parent)) {
@@ -103,4 +108,23 @@ function handle_put(array $config, string $path): void {
 
     http_response_code($existed ? 204 : 201);
     header('Content-Length: 0');
+}
+
+/**
+ * Check If-Match and If-None-Match, so a client does not overwrite a version
+ * it has not seen.
+ */
+function put_preconditions_hold(string $path): bool {
+    $etag = file_exists($path) ? sprintf('"%x-%x"', filemtime($path), filesize($path)) : null;
+    $matches = function (string $header) use ($etag): bool {
+        return $etag !== null
+            && (trim($header) === '*' || in_array($etag, array_map('trim', explode(',', $header)), true));
+    };
+
+    $if_match = $_SERVER['HTTP_IF_MATCH'] ?? '';
+    if ($if_match !== '' && !$matches($if_match)) {
+        return false;
+    }
+    $if_none_match = $_SERVER['HTTP_IF_NONE_MATCH'] ?? '';
+    return $if_none_match === '' || !$matches($if_none_match);
 }
