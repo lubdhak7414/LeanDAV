@@ -1019,7 +1019,7 @@ function output_ui_js(string $path, int $max_upload_size, string $csrf_token, in
     });
     (() => {
         // Current path and CSRF token
-        const currentPath = <?php echo json_encode($path); ?>;
+        const currentPath = <?php echo json_encode($path, JSON_HEX_TAG | JSON_INVALID_UTF8_SUBSTITUTE); ?>;
         const maxUploadSize = <?php echo (int)$max_upload_size; ?>;
         const csrfToken = <?php echo json_encode($csrf_token); ?>;
         const uploadMaxMb = <?php echo (int)$max_upload_mb; ?>;
@@ -1477,7 +1477,7 @@ function formatBytes(bytes) {
                 bulkActions.classList.remove('visible');
             }
 
-            const total = getCheckboxes().length;
+            const total = getCheckboxes().filter(cb => cb.closest('.file-item').style.display !== 'none').length;
             selectAllCheckbox.checked = total > 0 && count === total;
             selectAllCheckbox.indeterminate = count > 0 && count < total;
 
@@ -1526,7 +1526,7 @@ function formatBytes(bytes) {
                     const blob = await response.blob();
                     const disposition = response.headers.get('Content-Disposition') || '';
                     let filename = 'download.zip';
-                    const match = disposition.match(/filename\*?=(?:UTF-8''|")(^[";\s]+)/i);
+                    const match = disposition.match(/filename\*?=(?:UTF-8''|")([^";\s]+)/i);
                     if (match) filename = decodeURIComponent(match[1]);
 
                     const url = URL.createObjectURL(blob);
@@ -1569,7 +1569,7 @@ function formatBytes(bytes) {
                     const blob = await response.blob();
                     const disposition = response.headers.get('Content-Disposition') || '';
                     let filename = 'download.zip';
-                    const match = disposition.match(/filename\*?=(?:UTF-8''|")(^[";\s]+)/i);
+                    const match = disposition.match(/filename\*?=(?:UTF-8''|")([^";\s]+)/i);
                     if (match) filename = decodeURIComponent(match[1]);
 
                     const url = URL.createObjectURL(blob);
@@ -1620,9 +1620,7 @@ function formatBytes(bytes) {
 
             hideSpinner();
             updateSelectionUI();
-            if (deleted > 0) {
-                showToast('Deleted ' + deleted + (failed ? ', ' + failed + ' failed' : ''), failed === 0 ? 'success' : 'error');
-            }
+            showToast('Deleted ' + deleted + (failed ? ', ' + failed + ' failed' : ''), failed === 0 ? 'success' : 'error');
             checkEmptyState();
             updateStats();
         }
@@ -1785,7 +1783,11 @@ function formatBytes(bytes) {
                 const visible = !q || name.includes(q);
                 item.style.display = visible ? '' : 'none';
                 if (visible) visibleCount++;
+                // A bulk action must not touch rows the user cannot see
+                const cb = item.querySelector('.file-checkbox');
+                if (!visible && cb) cb.checked = false;
             });
+            updateSelectionUI();
 
             let emptyState = document.getElementById('emptyState');
             if (visibleCount === 0 && q) {
