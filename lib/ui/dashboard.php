@@ -74,7 +74,7 @@ function render_dashboard(array $config, string $path): void {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title><?php echo htmlspecialchars(basename(rtrim($path, '/')) ?: 'LeanDAV'); ?> — LeanDAV</title>
+    <title><?php echo htmlspecialchars($path === '/' ? 'LeanDAV' : basename($path)); ?> — LeanDAV</title>
     <meta name="description" content="LeanDAV file manager for <?php echo htmlspecialchars($username); ?>">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>

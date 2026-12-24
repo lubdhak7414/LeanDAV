@@ -34,11 +34,14 @@ function handle_ui_request(array $config): void {
  * @return void
  */
 function handle_ui_action(array $config, string $action, string $path): void {
-    // Detect post_max_size overflow: PHP discards ALL $_POST data when the
-    // request body exceeds post_max_size, so csrf_token disappears and CSRF
-    // validation fails with a misleading error. Detect this early.
-    if ($action === 'upload' && empty($_POST) && !empty($_FILES)) {
-        $post_max = ini_get('post_max_size');
+    // When the request body exceeds post_max_size PHP discards $_POST and
+    // $_FILES, so the csrf_token disappears and the CSRF check below would give
+    // a misleading error. Detect this early.
+    $post_max = ini_get('post_max_size');
+    // Shorthand such as "8M"; ini_parse_quantity() needs PHP 8.2
+    $unit = stripos('kmg', substr($post_max, -1));
+    $limit = (int) $post_max * ($unit === false ? 1 : 1024 ** ($unit + 1));
+    if ($limit > 0 && (int) ($_SERVER['CONTENT_LENGTH'] ?? 0) > $limit) {
         http_response_code(413);
         echo 'Upload failed: file exceeds server limit (' . $post_max . ' max). Increase post_max_size and upload_max_filesize in php.ini.';
         return;
@@ -469,15 +472,16 @@ function handle_rename_action(string $full_path, string $path, array $config): v
         return;
     }
 
-    $new_name = sanitize_name($_POST['new_name'] ?? '');
+    $raw_name = $_POST['new_name'] ?? '';
+    if ($raw_name === '') {
+        http_response_code(400);
+        echo 'New name required';
+        return;
+    }
+    $new_name = sanitize_name($raw_name);
     if ($new_name === false) {
         http_response_code(400);
         echo 'Invalid name';
-        return;
-    }
-    if (empty($new_name)) {
-        http_response_code(400);
-        echo 'New name required';
         return;
     }
     // Prevent renaming to a path containing path separators
