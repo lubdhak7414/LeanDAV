@@ -45,11 +45,11 @@ function handle_proppatch(array $config, string $path): void {
     $xml_writer->startElementNS('D', 'response', null);
 
     // Href
-    $storage = $config['storage_path'];
-    if ($path === rtrim($storage, '/')) {
+    $storage = realpath($config['storage_path']);
+    if ($path === $storage) {
         $href = '/';
     } else {
-        $href = '/' . str_replace(rtrim($storage, '/') . '/', '', $path);
+        $href = '/' . ltrim(substr($path, strlen($storage)), '/');
     }
     $href = str_replace('%2F', '/', rawurlencode($href));
 

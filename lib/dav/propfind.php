@@ -40,14 +40,15 @@ function handle_propfind(array $config, string $path): void {
     // Add namespace for custom properties
     $xml->writeAttribute('xmlns:Z', 'urn:schemas-microsoft-com:');
 
-    $storage = rtrim($config['storage_path'], '/');
+    // $path is canonical, so the storage path has to be too
+    $storage = realpath($config['storage_path']);
 
     // Generate response for current resource
     if ($path === $storage) {
         // Root collection
         $href = '/';
     } else {
-        $href = '/' . str_replace($storage . '/', '', $path);
+        $href = '/' . ltrim(substr($path, strlen($storage)), '/');
         if (is_dir($path)) {
             $href .= '/';
         }
@@ -178,7 +179,7 @@ function generate_propfind_response(XMLWriter $xml, string $path, string $href, 
     // Display name
     if ($all_props || has_prop($requested_props, 'displayname')) {
         $name = basename($path);
-        if ($path === rtrim($config['storage_path'], '/')) {
+        if ($path === realpath($config['storage_path'])) {
             $name = '/';
         }
         // A name created outside the server may not be legal XML text. The
