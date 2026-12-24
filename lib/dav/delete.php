@@ -32,10 +32,10 @@ function handle_delete(array $config, string $path): void {
     }
 
     // Recursive delete
-    if (is_file($path)) {
-        unlink($path);
-    } else {
-        recursive_delete($path);
+    if (!(is_file($path) ? @unlink($path) : recursive_delete($path))) {
+        remove_gone_locks($path, $config['lock_dir']);
+        dav_error(500, 'Internal Server Error');
+        return;
     }
 
     remove_gone_locks($path, $config['lock_dir']);
@@ -48,22 +48,28 @@ function handle_delete(array $config, string $path): void {
  * Recursively delete directory and all contents.
  *
  * @param string $path Directory path
- * @return void
+ * @return bool True if everything was removed
  */
-function recursive_delete(string $path): void {
-    $items = new RecursiveIteratorIterator(
-        new RecursiveDirectoryIterator($path, RecursiveDirectoryIterator::SKIP_DOTS),
-        RecursiveIteratorIterator::CHILD_FIRST
-    );
+function recursive_delete(string $path): bool {
+    $ok = true;
+    try {
+        $items = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator($path, RecursiveDirectoryIterator::SKIP_DOTS),
+            RecursiveIteratorIterator::CHILD_FIRST
+        );
 
-    foreach ($items as $item) {
-        // Remove symlinks themselves, never what they point to
-        if ($item->isDir() && !$item->isLink()) {
-            rmdir($item->getPathname());
-        } else {
-            unlink($item->getPathname());
+        foreach ($items as $item) {
+            // Remove symlinks themselves, never what they point to
+            if ($item->isDir() && !$item->isLink()) {
+                $ok = @rmdir($item->getPathname()) && $ok;
+            } else {
+                $ok = @unlink($item->getPathname()) && $ok;
+            }
         }
+    } catch (UnexpectedValueException $e) {
+        // A folder that cannot be read
+        return false;
     }
 
-    rmdir($path);
+    return @rmdir($path) && $ok;
 }

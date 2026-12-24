@@ -36,7 +36,8 @@ function handle_copy(array $config, string $path): void {
     }
 
     // Copying a resource onto or into itself would recurse or do nothing
-    if (path_within($dest_path, $path)) {
+    // Replacing a folder that holds the source would destroy it
+    if (path_within($dest_path, $path) || path_within($path, $dest_path)) {
         dav_error(403, 'Forbidden');
         return;
     }
@@ -59,19 +60,35 @@ function handle_copy(array $config, string $path): void {
         return;
     }
 
-    // Perform copy. A client may delete the source after a success response,
-    // so a failed copy must not be reported as one.
-    if (is_dir($path)) {
-        $ok = recursive_copy($path, $dest_path);
-    } else {
-        $ok = !is_dir($dest_path) && copy($path, $dest_path);
+    // A file never silently replaces a whole folder
+    if (is_file($path) && is_dir($dest_path)) {
+        dav_error(409, 'Conflict');
+        return;
     }
-    if (!$ok) {
-        dav_error(500, 'Internal Server Error');
+    $parent = dirname($dest_path);
+    if (!is_dir($parent)) {
+        dav_error(409, 'Conflict');
         return;
     }
 
-    http_response_code(201);
+    // Perform copy. A client may delete the source after a success response,
+    // so a failed copy must not be reported as one. Copy beside the target and
+    // swap in only once complete, so the target is replaced, not merged into.
+    $existed = file_exists($dest_path);
+    $tmp = temp_upload_path($parent);
+    $ok = is_dir($path) ? recursive_copy($path, $tmp) : copy($path, $tmp);
+    if (!$ok || !replace_resource($tmp, $dest_path)) {
+        if (is_dir($tmp)) {
+            recursive_delete($tmp);
+        } elseif (file_exists($tmp)) {
+            unlink($tmp);
+        }
+        dav_error(500, 'Internal Server Error');
+        return;
+    }
+    remove_gone_locks($dest_path, $config['lock_dir']);
+
+    http_response_code($existed ? 204 : 201);
     header('Content-Length: 0');
 }
 

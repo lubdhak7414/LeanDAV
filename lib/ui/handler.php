@@ -443,10 +443,11 @@ function handle_delete_action(string $full_path, string $path, array $config): v
         return;
     }
 
-    if (is_file($full_path)) {
-        unlink($full_path);
-    } else {
-        recursive_delete($full_path);
+    if (!(is_file($full_path) ? @unlink($full_path) : recursive_delete($full_path))) {
+        log_request($config, 'DELETE', $path, 500, 'delete failed');
+        http_response_code(500);
+        echo 'Failed to delete';
+        return;
     }
 
     log_request($config, 'DELETE', $path, 204);
