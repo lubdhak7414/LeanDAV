@@ -31,26 +31,15 @@ function upload_error_message(int $code): string {
  * @return string|false Sanitized name, or false if invalid
  */
 function sanitize_name(string $name): string|false {
-    $name = trim($name);
-    if ($name === '' || $name === '.' || $name === '..') {
+    // Strip null bytes and path separators first, so "../" cannot become ".."
+    $name = trim(str_replace(["\0", '/', '\\'], '', $name));
+    if ($name === '' || $name === '.' || $name === '..' || !is_valid_name($name)) {
         return false;
     }
-    // Strip null bytes and path separators
-    $name = str_replace(["\0", '/', '\\'], '', $name);
     // Strip Windows-reserved names (CON, PRN, AUX, NUL, COM1–COM9, LPT1–LPT9)
     $base = strtoupper(pathinfo($name, PATHINFO_FILENAME));
     if (in_array($base, ['CON','PRN','AUX','NUL','COM1','COM2','COM3','COM4','COM5','COM6','COM7','COM8','COM9','LPT1','LPT2','LPT3','LPT4','LPT5','LPT6','LPT7','LPT8','LPT9'], true)) {
         return false;
     }
     return $name;
-}
-
-/**
- * Resolve a $_GET['path'] value, decoding URL encoding.
- *
- * @param string $raw Raw GET path
- * @return string Decoded path
- */
-function ui_resolve_get_path(string $raw): string {
-    return rawurldecode($raw);
 }

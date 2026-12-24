@@ -1019,7 +1019,7 @@ function output_ui_js(string $path, int $max_upload_size, string $csrf_token, in
     });
     (() => {
         // Current path and CSRF token
-        const currentPath = <?php echo json_encode($path); ?>;
+        const currentPath = <?php echo json_encode($path, JSON_HEX_TAG | JSON_INVALID_UTF8_SUBSTITUTE); ?>;
         const maxUploadSize = <?php echo (int)$max_upload_size; ?>;
         const csrfToken = <?php echo json_encode($csrf_token); ?>;
         const uploadMaxMb = <?php echo (int)$max_upload_mb; ?>;
@@ -1144,23 +1144,21 @@ function output_ui_js(string $path, int $max_upload_size, string $csrf_token, in
             // Queue all files with their sub-directories
             for (const entry of entries) {
 
-                // Ensure subdirectory exists
+                // Ensure each subdirectory level exists, then upload into it
                 const dirParts = entry.subPath.split('/');
                 dirParts.pop(); // remove filename
-                if (dirParts.length > 0) {
-                    const subDir = dirParts.join('/');
-                    const fullSubDir = entry.uploadDir === '/'
-                        ? '/' + subDir
-                        : entry.uploadDir + '/' + subDir;
+                let targetDir = entry.uploadDir;
+                for (const part of dirParts) {
+                    targetDir = (targetDir === '/' ? '' : targetDir) + '/' + part;
                     try {
-                        await fetch('?action=mkdir&path=' + encodeURIComponent(fullSubDir), {
+                        await fetch('?action=mkdir&path=' + encodeURIComponent(targetDir), {
                             method: 'POST',
                             headers: { 'X-CSRF-Token': csrfToken },
                             body: 'csrf_token=' + encodeURIComponent(csrfToken)
                         });
                     } catch (_) {} // ignore errors (may already exist)
                 }
-                uploadQueue.push({ file: entry.file, uploadDir: entry.uploadDir });
+                uploadQueue.push({ file: entry.file, uploadDir: targetDir });
             }
 
             if (!uploading) {
@@ -1349,6 +1347,10 @@ function formatBytes(bytes) {
             if (totalEl) totalEl.textContent = formatBytes(totalSize);
         }
 
+        function escapeHtml(text) {
+            return String(text).replace(/[&<>"']/g, (c) => '&#' + c.charCodeAt(0) + ';');
+        }
+
         // ===== Add uploaded file/folder to DOM =====
         function addFileToList(name, size, type) {
             // Remove empty state if present
@@ -1366,29 +1368,30 @@ function formatBytes(bytes) {
             row.setAttribute('data-size', size);
             row.setAttribute('data-mtime', Math.floor(Date.now() / 1000));
             row.setAttribute('data-search', name.toLowerCase());
+            row.setAttribute('data-origname', name);
 
             if (isDir) {
                 // Folder row
                 row.setAttribute('data-zip', 'false');
                 row.innerHTML =
-                    '<label class="checkbox-cell row-cell"><input type="checkbox" class="file-checkbox" value="' + entryUrl.replace(/"/g, '&quot;') + '"></label>' +
-                    '<div class="name col-name"><span class="file-icon dir-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg></span><a href="?path=' + encodeURIComponent(entryUrl) + '">' + name + '</a></div>' +
+                    '<label class="checkbox-cell row-cell"><input type="checkbox" class="file-checkbox" value="' + escapeHtml(entryUrl) + '"></label>' +
+                    '<div class="name col-name"><span class="file-icon dir-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg></span><a href="?path=' + encodeURIComponent(entryUrl) + '">' + escapeHtml(name) + '</a></div>' +
                     '<div class="size col-size mono-data">—</div>' +
                     '<div class="modified col-modified mono-data">Just now</div>' +
                     '<div class="actions col-actions"></div>';
             } else {
                 // File row
                 const ext = name.includes('.') ? name.split('.').pop().toLowerCase() : '';
-                const isZip = ['zip','gz','tar','bz2','7z'].includes(ext);
+                const isZip = ['zip','gz','tar','bz2'].includes(ext);
                 row.setAttribute('data-zip', isZip);
 
-                let actionsHtml = '<button type="button" title="Download" onclick="downloadFile(\'' + entryUrl.replace(/'/g, "\\'") + '\')"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg></button>';
-                actionsHtml += '<button type="button" title="Rename" onclick="showRenameModal(\'' + name.replace(/\\/g, '\\\\').replace(/'/g, "\\'") + '\', \'' + entryUrl.replace(/'/g, "\\'") + '\')"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"></path></svg></button>';
-                actionsHtml += '<button type="button" class="delete" title="Delete" onclick="deleteItem(\'' + entryUrl.replace(/'/g, "\\'") + '\', \'' + name.replace(/\\/g, '\\\\').replace(/'/g, "\\'") + '\')"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg></button>';
+                let actionsHtml = '<button type="button" title="Download" data-action="download"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg></button>';
+                actionsHtml += '<button type="button" title="Rename" data-action="rename"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"></path></svg></button>';
+                actionsHtml += '<button type="button" class="delete" title="Delete" data-action="delete"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg></button>';
 
                 row.innerHTML =
-                    '<label class="checkbox-cell row-cell"><input type="checkbox" class="file-checkbox" value="' + entryUrl.replace(/"/g, '&quot;') + '"></label>' +
-                    '<div class="name col-name"><span class="file-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#9ca3af" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><polyline points="13 2 13 9 20 9"></polyline></svg></span><span class="name-text">' + name + '</span></div>' +
+                    '<label class="checkbox-cell row-cell"><input type="checkbox" class="file-checkbox" value="' + escapeHtml(entryUrl) + '"></label>' +
+                    '<div class="name col-name"><span class="file-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#9ca3af" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><polyline points="13 2 13 9 20 9"></polyline></svg></span><span class="name-text">' + escapeHtml(name) + '</span></div>' +
                     '<div class="size col-size mono-data">' + formatBytes(size) + '</div>' +
                     '<div class="modified col-modified mono-data">Just now</div>' +
                     '<div class="actions col-actions">' + actionsHtml + '</div>';
@@ -1405,7 +1408,7 @@ function formatBytes(bytes) {
 
         // ===== Download =====
         function downloadFile(path) {
-            window.location.href = '?action=download&path=' + path;
+            window.location.href = '?action=download&path=' + encodeURIComponent(path);
         }
 
         // ===== Delete =====
@@ -1474,7 +1477,7 @@ function formatBytes(bytes) {
                 bulkActions.classList.remove('visible');
             }
 
-            const total = getCheckboxes().length;
+            const total = getCheckboxes().filter(cb => cb.closest('.file-item').style.display !== 'none').length;
             selectAllCheckbox.checked = total > 0 && count === total;
             selectAllCheckbox.indeterminate = count > 0 && count < total;
 
@@ -1523,7 +1526,7 @@ function formatBytes(bytes) {
                     const blob = await response.blob();
                     const disposition = response.headers.get('Content-Disposition') || '';
                     let filename = 'download.zip';
-                    const match = disposition.match(/filename\*?=(?:UTF-8''|")(^[";\s]+)/i);
+                    const match = disposition.match(/filename\*?=(?:UTF-8''|")([^";\s]+)/i);
                     if (match) filename = decodeURIComponent(match[1]);
 
                     const url = URL.createObjectURL(blob);
@@ -1566,7 +1569,7 @@ function formatBytes(bytes) {
                     const blob = await response.blob();
                     const disposition = response.headers.get('Content-Disposition') || '';
                     let filename = 'download.zip';
-                    const match = disposition.match(/filename\*?=(?:UTF-8''|")(^[";\s]+)/i);
+                    const match = disposition.match(/filename\*?=(?:UTF-8''|")([^";\s]+)/i);
                     if (match) filename = decodeURIComponent(match[1]);
 
                     const url = URL.createObjectURL(blob);
@@ -1617,9 +1620,7 @@ function formatBytes(bytes) {
 
             hideSpinner();
             updateSelectionUI();
-            if (deleted > 0) {
-                showToast('Deleted ' + deleted + (failed ? ', ' + failed + ' failed' : ''), failed === 0 ? 'success' : 'error');
-            }
+            showToast('Deleted ' + deleted + (failed ? ', ' + failed + ' failed' : ''), failed === 0 ? 'success' : 'error');
             checkEmptyState();
             updateStats();
         }
@@ -1782,7 +1783,11 @@ function formatBytes(bytes) {
                 const visible = !q || name.includes(q);
                 item.style.display = visible ? '' : 'none';
                 if (visible) visibleCount++;
+                // A bulk action must not touch rows the user cannot see
+                const cb = item.querySelector('.file-checkbox');
+                if (!visible && cb) cb.checked = false;
             });
+            updateSelectionUI();
 
             let emptyState = document.getElementById('emptyState');
             if (visibleCount === 0 && q) {

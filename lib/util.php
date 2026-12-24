@@ -6,52 +6,97 @@
  */
 
 /**
- * Resolve path with traversal protection.
- * 
- * @param string $uri Request URI
+ * Resolve a request URI or Destination header with traversal protection.
+ *
+ * @param string $uri Request URI (path or absolute URL, percent-encoded)
  * @param string $storage Storage path
  * @return string|false Real path or false if path escapes storage
  */
 function resolve_path(string $uri, string $storage) {
-    // Remove query string and decode
-    $path = parse_url($uri, PHP_URL_PATH);
-    if ($path === false) {
+    return resolve_fs_path(uri_path($uri), $storage);
+}
+
+/**
+ * Decoded path of a request URI or Destination header.
+ */
+function uri_path(string $uri): string {
+    // Not parse_url(): it reads "//folder/file" as host "folder", which
+    // turns a request for a sub-folder into a request for the storage root.
+    $path = preg_replace('~^[a-z][a-z0-9+.-]*://[^/]*~i', '', $uri);
+    $path = substr($path, 0, strcspn($path, '?#'));
+
+    return rawurldecode($path);
+}
+
+/**
+ * True if a path that would not resolve is inside storage and only lacks a
+ * parent folder, as opposed to escaping storage.
+ */
+function is_missing_parent(string $uri, string $storage): bool {
+    $storage_real = realpath($storage);
+    $path = uri_path($uri);
+    if ($storage_real === false || str_contains($path, "\0")) {
         return false;
     }
-    
-    // Decode URL encoding
-    $path = rawurldecode($path);
-    
-    // Remove leading slash
-    $path = ltrim($path, '/');
-    
-    // Build full path
-    $full_path = rtrim($storage, '/') . '/' . $path;
-    
+
+    $full_path = rtrim($storage, '/') . '/' . ltrim($path, '/');
+    while (realpath($full_path) === false) {
+        if (basename($full_path) === '..' || is_link($full_path)) {
+            return false;
+        }
+        $full_path = dirname($full_path);
+    }
+
+    return path_within(realpath($full_path), $storage_real);
+}
+
+/**
+ * Resolve an already-decoded path relative to storage.
+ *
+ * @param string $path Decoded path
+ * @param string $storage Storage path
+ * @return string|false Real path or false if path escapes storage
+ */
+function resolve_fs_path(string $path, string $storage) {
+    $storage_real = realpath($storage);
+    if ($storage_real === false || str_contains($path, "\0")) {
+        return false;
+    }
+
+    $full_path = rtrim($storage, '/') . '/' . ltrim($path, '/');
+
     // Normalize path (resolve . and ..)
     $real = realpath($full_path);
 
     if ($real !== false) {
         // Path exists — verify it's inside storage
-        $storage_real = realpath($storage);
-        if ($storage_real === false || strpos($real, $storage_real) !== 0) {
-            return false;
-        }
-        return $real;
+        return path_within($real, $storage_real) ? $real : false;
     }
 
     // Path doesn't exist yet (new resource) — verify parent is inside storage
-    $parent = dirname($full_path);
-    $parent_real = realpath($parent);
-    $storage_real = realpath($storage);
-    if ($parent_real === false || $storage_real === false) {
-        return false;
-    }
-    if (strpos($parent_real, $storage_real) !== 0) {
+    $parent_real = realpath(dirname($full_path));
+    $name = basename($full_path);
+    if ($parent_real === false || !path_within($parent_real, $storage_real)
+        || $name === '..' || is_link($full_path)) {
         return false;
     }
 
-    return $full_path;
+    return $parent_real . '/' . $name;
+}
+
+/**
+ * True if $path is $dir or lies below it. Both must be normalized.
+ */
+function path_within(string $path, string $dir): bool {
+    return $path === $dir || str_starts_with($path, rtrim($dir, '/') . '/');
+}
+
+/**
+ * True if $path is the storage directory itself.
+ */
+function is_storage_root(string $path, string $storage): bool {
+    $real = realpath($path);
+    return $real !== false && $real === realpath($storage);
 }
 
 /**
@@ -82,6 +127,31 @@ function is_windows_miniredir(): bool {
 function is_gvfs(): bool {
     $ua = $_SERVER['HTTP_USER_AGENT'] ?? '';
     return str_contains($ua, 'GVFS');
+}
+
+/**
+ * True for the server's own temp files (incomplete uploads). Files such as
+ * "movie.part.1" belong to the user and must not match.
+ */
+function is_temp_upload_name(string $name): bool {
+    return preg_match('/\.part\.(?:[a-f0-9]{14}\.\d{8}|[a-f0-9]{16})$/', $name) === 1;
+}
+
+/**
+ * A new temp file path in a folder. Kept short so that any valid target name
+ * can be uploaded without passing the filesystem's 255 byte limit.
+ */
+function temp_upload_path(string $dir): string {
+    return rtrim($dir, '/') . '/.upload.part.' . bin2hex(random_bytes(8));
+}
+
+/**
+ * True if the last segment of a path can be listed in XML: valid UTF-8 with no
+ * control characters.
+ */
+function is_valid_name(string $path): bool {
+    $name = substr(strrchr('/' . $path, '/'), 1);
+    return preg_match('/^[^\x00-\x1F\x7F\x{FFFE}\x{FFFF}]*$/Du', $name) === 1;
 }
 
 /**

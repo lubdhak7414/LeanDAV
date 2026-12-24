@@ -50,7 +50,7 @@ function handle_get(array $config, string $path): void {
     header('X-Content-Type-Options: nosniff');
 
     // Handle Range requests
-    $range_handled = handle_range_request($path, $filesize);
+    $range_handled = handle_range_request($path, $filesize, $etag, $mtime);
     if ($range_handled) {
         return;
     }

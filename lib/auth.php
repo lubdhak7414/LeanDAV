@@ -7,13 +7,27 @@
  * - HTTP Basic Auth for WebDAV clients (RFC 4918)
  */
 
-session_start();
+session_set_cookie_params([
+    'httponly' => true,
+    'samesite' => 'Lax',
+    'secure'   => (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+        || ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https',
+]);
+
+/**
+ * Fingerprint of the configured login, kept in the session so that changing
+ * the username or password ends existing sessions.
+ */
+function credential_fingerprint(array $config): string {
+    return hash_hmac('sha256', $config['auth']['username'] ?? '', $config['auth']['password'] ?? '');
+}
 
 /**
  * Check if user is authenticated via session.
  */
-function is_session_auth(): bool {
-    return isset($_SESSION['authenticated']) && $_SESSION['authenticated'] === true;
+function is_session_auth(array $config): bool {
+    return ($_SESSION['authenticated'] ?? false) === true
+        && hash_equals(credential_fingerprint($config), $_SESSION['credentials'] ?? '');
 }
 
 /**
@@ -24,7 +38,9 @@ function attempt_login(string $username, string $password, array $config): bool 
     $valid_pass = $config['auth']['password'] ?? '';
     
     if ($username === $valid_user && $password === $valid_pass) {
+        session_regenerate_id(true);
         $_SESSION['authenticated'] = true;
+        $_SESSION['credentials'] = credential_fingerprint($config);
         $_SESSION['username'] = $username;
         $_SESSION['login_time'] = time();
         return true;
@@ -133,7 +149,19 @@ function send_basic_auth_challenge(): void {
  * - Browser requests: Use session-based auth (shows custom login page)
  * - WebDAV clients: Use Basic Auth (required for mounting)
  */
-function require_auth(array $config): void {
+function require_auth(array $config, bool $ui_request = false): void {
+    // WebDAV clients authenticate on every request, so only the browser side
+    // gets a session (and a session file)
+    if ($ui_request || !is_webdav_client()) {
+        session_start();
+    }
+
+    // The dashboard's fetch/XHR calls don't look like a browser navigation,
+    // so accept the login session for UI requests (mutations check CSRF).
+    if ($ui_request && is_session_auth($config)) {
+        return;
+    }
+
     // Check if this is a WebDAV client
     if (is_webdav_client()) {
         // WebDAV clients must use Basic Auth
@@ -147,7 +175,7 @@ function require_auth(array $config): void {
     }
     
     // Browser request - use session auth
-    if (is_session_auth()) {
+    if (is_session_auth($config)) {
         return; // Already authenticated
     }
     

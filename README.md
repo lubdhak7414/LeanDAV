@@ -50,6 +50,9 @@ cp config.example.php config.php
 
 # Edit config.php and set your credentials
 
+# Let the web server user in the container (uid 33) write to the data folder
+sudo chown -R 33:33 data
+
 # Start the container
 docker compose up -d
 ```
@@ -72,11 +75,13 @@ For production deployments, use HTTPS and a reverse proxy. The repository includ
   - fileinfo
   - xmlwriter
   - dom
+  - mbstring
   - json
+  - zip (ZIP download and extraction)
 
 #### Setup
 
-1. Clone the repository into your web root.
+1. Clone the repository and set the web server's document root to `public/`. Do not serve the repository root, which holds your configuration and files.
 2. Copy the example configuration:
 
 ```bash
@@ -87,7 +92,8 @@ cp config.example.php config.php
 4. Ensure the data directories are writable:
 
 ```bash
-chmod 755 data/ data/.locks/ data/.logs/
+mkdir -p data/.locks data/.logs
+sudo chown -R www-data:www-data data
 ```
 
 5. If using Apache, enable the required modules:
@@ -282,5 +288,3 @@ Verify that the configured storage, lock, and log directories are writable by th
 ## License
 
 Released under the MIT License.
-
-See the `LICENSE` file for details.

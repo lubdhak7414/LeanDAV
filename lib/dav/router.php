@@ -18,7 +18,13 @@ function handle_dav_request(array $config): void {
     // Resolve path
     $path = resolve_path($uri, $config['storage_path']);
     if ($path === false && $method !== 'OPTIONS') {
-        dav_error(403, 'Forbidden');
+        if (!is_missing_parent($uri, $config['storage_path'])) {
+            dav_error(403, 'Forbidden');
+        } elseif (in_array($method, ['PUT', 'MKCOL', 'LOCK'])) {
+            dav_error(409, 'Conflict');
+        } else {
+            dav_error(404, 'Not Found');
+        }
         return;
     }
 

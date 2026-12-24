@@ -30,7 +30,8 @@ function format_size(int $bytes): string {
  * @return string HTML breadcrumb
  */
 function build_breadcrumb(string $path): string {
-    $parts = array_filter(explode('/', $path));
+    // Not a bare array_filter(), which would drop a folder named "0"
+    $parts = array_filter(explode('/', $path), 'strlen');
     $html = '<a href="?path=/">/</a>';
 
     $current = '';

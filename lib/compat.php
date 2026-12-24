@@ -38,7 +38,7 @@ function compat_filter_files(array $files, bool $hide_dotfiles = true): array {
         }
         
         // Skip .part.* temp files (incomplete uploads)
-        if (preg_match('/\.part\.[a-f0-9.]+$/', $file)) {
+        if (is_temp_upload_name($file)) {
             continue;
         }
         
