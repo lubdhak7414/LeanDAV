@@ -130,6 +130,31 @@ function is_gvfs(): bool {
 }
 
 /**
+ * True for the server's own temp files (incomplete uploads). Files such as
+ * "movie.part.1" belong to the user and must not match.
+ */
+function is_temp_upload_name(string $name): bool {
+    return preg_match('/\.part\.(?:[a-f0-9]{14}\.\d{8}|[a-f0-9]{16})$/', $name) === 1;
+}
+
+/**
+ * A new temp file path in a folder. Kept short so that any valid target name
+ * can be uploaded without passing the filesystem's 255 byte limit.
+ */
+function temp_upload_path(string $dir): string {
+    return rtrim($dir, '/') . '/.upload.part.' . bin2hex(random_bytes(8));
+}
+
+/**
+ * True if the last segment of a path can be listed in XML: valid UTF-8 with no
+ * control characters.
+ */
+function is_valid_name(string $path): bool {
+    $name = substr(strrchr('/' . $path, '/'), 1);
+    return preg_match('/^[^\x00-\x1F\x7F\x{FFFE}\x{FFFF}]*$/Du', $name) === 1;
+}
+
+/**
  * XML escape wrapper.
  * 
  * @param string $str String to escape

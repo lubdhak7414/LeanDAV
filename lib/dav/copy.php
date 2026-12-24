@@ -48,6 +48,11 @@ function handle_copy(array $config, string $path): void {
         return;
     }
 
+    if (!file_exists($dest_path) && !is_valid_name($dest_path)) {
+        dav_error(400, 'Bad Request');
+        return;
+    }
+
     // Check for locks on the destination or anything inside it
     if (!locks_permit($dest_path, $config['lock_dir'], $_SERVER['HTTP_IF'] ?? '')) {
         dav_error(423, 'Locked');

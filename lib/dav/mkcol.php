@@ -26,6 +26,11 @@ function handle_mkcol(array $config, string $path): void {
         return;
     }
 
+    if (!is_valid_name($path)) {
+        dav_error(400, 'Bad Request');
+        return;
+    }
+
     // Create directory
     if (mkdir($path)) {
         http_response_code(201);

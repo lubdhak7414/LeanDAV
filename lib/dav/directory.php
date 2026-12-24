@@ -27,7 +27,7 @@ function scan_directory(string $path, bool $hide_dotfiles): array {
 
     // Filter .part.* temp files (incomplete uploads)
     $entries = array_filter($entries, function ($entry) {
-        return !preg_match('/\\.part\\.[a-f0-9.]+$/', $entry);
+        return !is_temp_upload_name($entry);
     });
 
     // Sort: directories first, then files, alphabetically

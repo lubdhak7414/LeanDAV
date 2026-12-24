@@ -33,7 +33,7 @@ function upload_error_message(int $code): string {
 function sanitize_name(string $name): string|false {
     // Strip null bytes and path separators first, so "../" cannot become ".."
     $name = trim(str_replace(["\0", '/', '\\'], '', $name));
-    if ($name === '' || $name === '.' || $name === '..') {
+    if ($name === '' || $name === '.' || $name === '..' || !is_valid_name($name)) {
         return false;
     }
     // Strip Windows-reserved names (CON, PRN, AUX, NUL, COM1–COM9, LPT1–LPT9)

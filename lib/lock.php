@@ -87,6 +87,10 @@ function handle_lock(array $config, string $path): void {
             dav_error(409, 'Conflict');
             return;
         }
+        if (!is_valid_name($path)) {
+            dav_error(400, 'Bad Request');
+            return;
+        }
         $handle = fopen($path, 'x');
         if ($handle === false) {
             dav_error(500, 'Internal Server Error');

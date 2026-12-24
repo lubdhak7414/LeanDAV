@@ -41,8 +41,14 @@ function handle_put(array $config, string $path): void {
         return;
     }
 
+    // Existing files with odd names can still be replaced
+    if (!file_exists($path) && !is_valid_name($path)) {
+        dav_error(400, 'Bad Request');
+        return;
+    }
+
     // Create temporary file for atomic write
-    $tmpfile = $path . '.part.' . uniqid('', true);
+    $tmpfile = temp_upload_path($parent);
 
     // Register cleanup function for connection abort
     register_shutdown_function(function () use ($tmpfile) {

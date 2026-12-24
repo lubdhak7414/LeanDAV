@@ -181,6 +181,9 @@ function generate_propfind_response(XMLWriter $xml, string $path, string $href, 
         if ($path === rtrim($config['storage_path'], '/')) {
             $name = '/';
         }
+        // A name created outside the server may not be legal XML text. The
+        // href is percent-encoded and still points at the file.
+        $name = preg_replace('/[\x00-\x1F\x7F\x{FFFE}\x{FFFF}]/u', "\u{FFFD}", mb_scrub($name, 'UTF-8'));
         $xml->startElementNS('D', 'displayname', null);
         $xml->text($name);
         $xml->endElement();

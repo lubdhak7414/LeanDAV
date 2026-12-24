@@ -334,7 +334,7 @@ function handle_chunk_upload_action(string $full_path, string $path, array $conf
 
     // All chunks received — assemble final file
     // Assemble beside the target and swap in only once complete
-    $tmp_path = $full_path . '.part.' . bin2hex(random_bytes(8));
+    $tmp_path = temp_upload_path(dirname($full_path));
     $final = @fopen($tmp_path, 'wb');
     if (!$final) {
         http_response_code(500);
@@ -392,6 +392,12 @@ function handle_mkdir_action(string $full_path, string $path, array $config): vo
     if (file_exists($full_path)) {
         http_response_code(409);
         echo 'Directory already exists';
+        return;
+    }
+
+    if (!is_valid_name($full_path)) {
+        http_response_code(400);
+        echo 'Invalid name';
         return;
     }
 

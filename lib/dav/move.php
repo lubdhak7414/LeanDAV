@@ -48,6 +48,11 @@ function handle_move(array $config, string $path): void {
         return;
     }
 
+    if (!file_exists($dest_path) && !is_valid_name($dest_path)) {
+        dav_error(400, 'Bad Request');
+        return;
+    }
+
     // Check for locks on either side, including files inside folders
     $if_header = $_SERVER['HTTP_IF'] ?? '';
     if (!locks_permit($path, $config['lock_dir'], $if_header)
