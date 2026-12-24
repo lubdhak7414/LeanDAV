@@ -13,66 +13,89 @@
  * @return void
  */
 function handle_lock(array $config, string $path): void {
-    // Check if resource exists
-    if (!file_exists($path)) {
-        dav_error(404, 'Not Found');
+    $body = file_get_contents('php://input');
+    $if_header = $_SERVER['HTTP_IF'] ?? '';
+    $lock_dir = $config['lock_dir'];
+    $lock_file = $lock_dir . md5($path) . '.lock';
+    $timeout = $config['lock_timeout'] ?? 600;
+
+    $lock_data = null;
+    if (file_exists($lock_file)) {
+        $data = json_decode(file_get_contents($lock_file), true);
+        if ($data && $data['expires'] > time()) {
+            $lock_data = $data;
+        }
+    }
+
+    // A request with the current token refreshes the lock. A refresh has no
+    // body, so this has to come before the XML is parsed.
+    if ($lock_data !== null && str_contains($if_header, $lock_data['token'])) {
+        $lock_data['created'] = time();
+        $lock_data['expires'] = time() + $timeout;
+        file_put_contents($lock_file, json_encode($lock_data), LOCK_EX);
+        send_lock_response($lock_data);
         return;
     }
-    
+
+    if (trim($body) === '' && $if_header !== '') {
+        dav_error(412, 'Precondition Failed');
+        return;
+    }
+
     // Parse XML body
-    $body = file_get_contents('php://input');
     $xml = @simplexml_load_string($body);
-    
     if ($xml === false) {
         dav_error(400, 'Bad Request');
         return;
     }
-    
+
+    if ($lock_data !== null) {
+        dav_error(423, 'Locked');
+        return;
+    }
+
     // Extract lock scope and type
+    $xml->registerXPathNamespace('D', 'DAV:');
     $scope = 'exclusive';
     $type = 'write';
-    
+
     $scope_elements = $xml->xpath('//D:lockscope/*');
     if ($scope_elements) {
         $scope = $scope_elements[0]->getName();
     }
-    
+
     $type_elements = $xml->xpath('//D:locktype/*');
     if ($type_elements) {
         $type = $type_elements[0]->getName();
     }
-    
-    // Extract owner information
+
+    // Owner is kept as plain text, noting whether it was given as an href
     $owner = '';
-    $owner_elements = $xml->xpath('//D:owner/*');
+    $owner_is_href = false;
+    $owner_elements = $xml->xpath('//D:owner');
     if ($owner_elements) {
-        $owner = $owner_elements[0]->asXML();
+        $hrefs = $owner_elements[0]->children('DAV:')->href;
+        $owner_is_href = isset($hrefs[0]);
+        $source = $owner_is_href ? $hrefs[0] : $owner_elements[0];
+        $owner = trim(dom_import_simplexml($source)->textContent);
     }
-    
-    // Check if resource is already locked
-    $lock_dir = $config['lock_dir'];
-    $lock_file = $lock_dir . md5($path) . '.lock';
-    
-    if (file_exists($lock_file)) {
-        // Check if lock is expired
-        $lock_data = json_decode(file_get_contents($lock_file), true);
-        if ($lock_data && $lock_data['expires'] > time()) {
-            // Check if this is a lock refresh (same token)
-            $if_header = $_SERVER['HTTP_IF'] ?? '';
-            if (str_contains($if_header, $lock_data['token'])) {
-                // Refresh lock
-                $lock_data['expires'] = time() + ($config['lock_timeout'] ?? 600);
-                file_put_contents($lock_file, json_encode($lock_data), LOCK_EX);
-                
-                send_lock_response($lock_data);
-                return;
-            }
-            
-            dav_error(423, 'Locked');
+
+    // Locking an unmapped URL creates an empty file (RFC 4918 7.3)
+    $created = false;
+    if (!file_exists($path)) {
+        if (!is_dir(dirname($path))) {
+            dav_error(409, 'Conflict');
             return;
         }
+        $handle = fopen($path, 'x');
+        if ($handle === false) {
+            dav_error(500, 'Internal Server Error');
+            return;
+        }
+        fclose($handle);
+        $created = true;
     }
-    
+
     // Generate lock token
     $token = 'opaquelocktoken:' . sprintf(
         '%04x%04x-%04x-%04x-%04x-%04x%04x%04x',
@@ -82,87 +105,114 @@ function handle_lock(array $config, string $path): void {
         mt_rand(0, 0x3fff) | 0x8000,
         mt_rand(0, 0xffff), mt_rand(0, 0xffff), mt_rand(0, 0xffff)
     );
-    
+
     // Create lock data
     $lock_data = [
         'token' => $token,
         'path' => $path,
+        // The URL path, so the response never shows the server's own path
+        'root' => substr(
+            $root = preg_replace('~^[a-z][a-z0-9+.-]*://[^/]*~i', '', $_SERVER['REQUEST_URI'] ?? '/'),
+            0,
+            strcspn($root, '?#')
+        ),
         'scope' => $scope,
         'type' => $type,
         'owner' => $owner,
+        'owner_is_href' => $owner_is_href,
         'created' => time(),
-        'expires' => time() + ($config['lock_timeout'] ?? 600),
+        'expires' => time() + $timeout,
     ];
-    
+
     // Ensure lock directory exists
     if (!is_dir($lock_dir)) {
         mkdir($lock_dir, 0755, true);
     }
-    
-    // Store lock
+
+    // Build the response first, so a failure cannot leave a lock whose token
+    // the client never received
+    $response = build_lock_response($lock_data);
     file_put_contents($lock_file, json_encode($lock_data), LOCK_EX);
-    
-    // Send response
-    send_lock_response($lock_data);
+    send_lock_response($lock_data, $response, $created ? 201 : 200);
 }
 
 /**
- * Send LOCK response.
- * 
+ * Build the XML body of a LOCK response.
+ *
  * @param array $lock_data Lock metadata
- * @return void
+ * @return string XML
  */
-function send_lock_response(array $lock_data): void {
+function build_lock_response(array $lock_data): string {
     $xml = new XMLWriter();
     $xml->openMemory();
     $xml->startDocument('1.0', 'utf-8');
     $xml->startElementNS('D', 'prop', 'DAV:');
-    
+
     $xml->startElementNS('D', 'lockdiscovery', null);
     $xml->startElementNS('D', 'activelock', null);
-    
+
     $xml->startElementNS('D', 'lockscope', null);
     $xml->startElementNS('D', $lock_data['scope'], null);
     $xml->endElement();
     $xml->endElement();
-    
+
     $xml->startElementNS('D', 'locktype', null);
     $xml->startElementNS('D', $lock_data['type'], null);
     $xml->endElement();
     $xml->endElement();
-    
+
     $xml->startElementNS('D', 'lockroot', null);
     $xml->startElementNS('D', 'href', null);
-    $xml->text($lock_data['path']);
+    $xml->text($lock_data['root'] ?? '');
     $xml->endElement();
     $xml->endElement();
-    
+
     $xml->startElementNS('D', 'locktoken', null);
     $xml->startElementNS('D', 'href', null);
     $xml->text($lock_data['token']);
     $xml->endElement();
     $xml->endElement();
-    
+
     $xml->startElementNS('D', 'timeout', null);
     $xml->text('Second-' . ($lock_data['expires'] - $lock_data['created']));
     $xml->endElement();
-    
-    if (!empty($lock_data['owner'])) {
+
+    if (($lock_data['owner'] ?? '') !== '') {
         $xml->startElementNS('D', 'owner', null);
-        $xml->raw($lock_data['owner']);
+        if (!empty($lock_data['owner_is_href'])) {
+            $xml->startElementNS('D', 'href', null);
+            $xml->text($lock_data['owner']);
+            $xml->endElement();
+        } else {
+            $xml->text($lock_data['owner']);
+        }
         $xml->endElement();
     }
-    
+
     $xml->endElement(); // activelock
     $xml->endElement(); // lockdiscovery
     $xml->endElement(); // prop
     $xml->endDocument();
-    
-    http_response_code(200);
+
+    return $xml->outputMemory();
+}
+
+/**
+ * Send LOCK response.
+ *
+ * @param array $lock_data Lock metadata
+ * @param string|null $body Prebuilt XML body
+ * @param int $status HTTP status
+ * @return void
+ */
+function send_lock_response(array $lock_data, ?string $body = null, int $status = 200): void {
+    $body ??= build_lock_response($lock_data);
+
+    http_response_code($status);
     header('Content-Type: application/xml; charset=utf-8');
-    header('Lock-Token: ' . $lock_data['token']);
+    header('Lock-Token: <' . $lock_data['token'] . '>');
     header('Timeout: Second-' . ($lock_data['expires'] - $lock_data['created']));
-    echo $xml->outputMemory();
+    echo $body;
 }
 
 /**
@@ -196,8 +246,8 @@ function handle_unlock(array $config, string $path): void {
         return;
     }
     
-    // Verify token matches
-    if ($lock_data['token'] !== $lock_token) {
+    // Verify token matches. The header is sent as <token>.
+    if ($lock_data['token'] !== trim($lock_token, " \t<>")) {
         dav_error(409, 'Conflict');
         return;
     }
