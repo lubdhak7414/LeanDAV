@@ -184,7 +184,8 @@ function generate_propfind_response(XMLWriter $xml, string $path, string $href, 
         }
         // A name created outside the server may not be legal XML text. The
         // href is percent-encoded and still points at the file.
-        $name = preg_replace('/[\x00-\x1F\x7F\x{FFFE}\x{FFFF}]/u', "\u{FFFD}", mb_scrub($name, 'UTF-8'));
+        $name = preg_replace('/[\x00-\x1F\x7F\x{FFFE}\x{FFFF}]/u', "\u{FFFD}", htmlspecialchars_decode(
+            htmlspecialchars($name, ENT_NOQUOTES | ENT_SUBSTITUTE, 'UTF-8'), ENT_NOQUOTES));
         $xml->startElementNS('D', 'displayname', null);
         $xml->text($name);
         $xml->endElement();

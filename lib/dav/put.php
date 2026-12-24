@@ -116,9 +116,12 @@ function handle_put(array $config, string $path): void {
  */
 function put_preconditions_hold(string $path): bool {
     $etag = file_exists($path) ? sprintf('"%x-%x"', filemtime($path), filesize($path)) : null;
+    // Compression in the web server marks the ETag it sends on GET ("...-gzip"
+    // or W/"..."), and clients hand that value back
     $matches = function (string $header) use ($etag): bool {
+        $tags = preg_replace('~^\s*W/|-(?:gzip|br|zstd)(?="\s*$)~', '', explode(',', $header));
         return $etag !== null
-            && (trim($header) === '*' || in_array($etag, array_map('trim', explode(',', $header)), true));
+            && (trim($header) === '*' || in_array($etag, array_map('trim', $tags), true));
     };
 
     $if_match = $_SERVER['HTTP_IF_MATCH'] ?? '';

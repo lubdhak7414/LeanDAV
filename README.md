@@ -75,6 +75,7 @@ For production deployments, use HTTPS and a reverse proxy. The repository includ
   - fileinfo
   - xmlwriter
   - dom
+  - mbstring
   - json
   - zip (ZIP download and extraction)
 
