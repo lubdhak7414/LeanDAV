@@ -69,6 +69,12 @@ function handle_ui_action(array $config, string $action, string $path): void {
         return;
     }
 
+    // Downloads can run for a long time; release the session lock so the rest
+    // of the dashboard is not blocked behind them
+    if (in_array($action, ['download', 'zip-download'])) {
+        session_write_close();
+    }
+
     switch ($action) {
         case 'download':
             handle_download_action($full_path, $path, $config);
