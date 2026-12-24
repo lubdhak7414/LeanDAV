@@ -206,6 +206,10 @@ function handle_upload_action(string $full_path, string $path, array $config): v
     }
     $full_path = rtrim($full_path, '/') . '/' . $safe_name;
 
+    if (refuse_if_locked($full_path, $config)) {
+        return;
+    }
+
     // Move uploaded file
     if (move_uploaded_file($file['tmp_name'], $full_path)) {
         log_request($config, 'UPLOAD', $path . '/' . $safe_name, 201);
@@ -285,6 +289,10 @@ function handle_chunk_upload_action(string $full_path, string $path, array $conf
         return;
     }
     $full_path = rtrim($full_path, '/') . '/' . $safe_name;
+
+    if (refuse_if_locked($full_path, $config)) {
+        return;
+    }
 
     // Use a temp directory for chunks: data/.chunks/<upload_id>/
     // Keyed on the target path so same-named files in other folders don't mix
@@ -419,6 +427,10 @@ function handle_delete_action(string $full_path, string $path, array $config): v
         return;
     }
 
+    if (refuse_if_locked($full_path, $config)) {
+        return;
+    }
+
     if (is_file($full_path)) {
         unlink($full_path);
     } else {
@@ -466,6 +478,10 @@ function handle_rename_action(string $full_path, string $path, array $config): v
     if (file_exists($new_path)) {
         http_response_code(409);
         echo 'Target already exists';
+        return;
+    }
+
+    if (refuse_if_locked($full_path, $config) || refuse_if_locked($new_path, $config)) {
         return;
     }
 
@@ -612,6 +628,14 @@ function handle_unzip_action(string $full_path, string $path, array $config): vo
             echo 'Failed to open ZIP archive';
             return;
         }
+        $names = [];
+        for ($i = 0; $i < $zip->numFiles; $i++) {
+            $names[] = (string) $zip->getNameIndex($i);
+        }
+        if (refuse_if_locked_entries(dirname($full_path), $names, $config)) {
+            $zip->close();
+            return;
+        }
         $zip->extractTo(dirname($full_path));
         $zip->close();
     } else {
@@ -633,6 +657,12 @@ function handle_unzip_action(string $full_path, string $path, array $config): vo
             }
         }
 
+        $names = [];
+        exec('tar -tf ' . escapeshellarg($full_path) . ' 2>/dev/null', $names);
+        if (refuse_if_locked_entries($extract_to, $names, $config)) {
+            return;
+        }
+
         // tar detects gzip and bzip2 by itself; -z broke plain .tar files
         $output = [];
         exec('tar -xf ' . escapeshellarg($full_path) . ' -C ' . escapeshellarg($extract_to) . ' 2>&1', $output, $return_code);
@@ -646,6 +676,39 @@ function handle_unzip_action(string $full_path, string $path, array $config): vo
     log_request($config, 'UNZIP', $path, 200);
     http_response_code(200);
     echo 'Archive extracted successfully';
+}
+
+/**
+ * Answer 423 if a WebDAV client holds a lock at or below a path. The dashboard
+ * has no lock token, so any live lock blocks it.
+ */
+function refuse_if_locked(string $path, array $config): bool {
+    if (!find_locks($path, $config['lock_dir'])) {
+        return false;
+    }
+    http_response_code(423);
+    echo 'File is locked by another client';
+    return true;
+}
+
+/**
+ * Answer 423 if extracting these archive entries would overwrite a locked file.
+ */
+function refuse_if_locked_entries(string $dir, array $names, array $config): bool {
+    $entries = [];
+    foreach ($names as $name) {
+        $parts = array_filter(explode('/', $name), fn($p) => !in_array($p, ['', '.', '..'], true));
+        $entries[implode('/', $parts)] = true;
+    }
+    foreach (find_locks($dir, $config['lock_dir']) as $data) {
+        $relative = substr($data['path'], strlen(rtrim($dir, '/')) + 1);
+        if (isset($entries[$relative]) && is_file($data['path'])) {
+            http_response_code(423);
+            echo 'A file in this archive is locked by another client';
+            return true;
+        }
+    }
+    return false;
 }
 
 /**

@@ -46,26 +46,18 @@ function handle_move(array $config, string $path): void {
         return;
     }
 
-    // Check if source is locked
-    if (is_locked($path, $config['lock_dir'])) {
-        $if_header = $_SERVER['HTTP_IF'] ?? '';
-        if (!validate_lock_token($path, $if_header, $config['lock_dir'])) {
-            dav_error(423, 'Locked');
-            return;
-        }
-    }
-
-    // Check if destination is locked
-    if (is_locked($dest_path, $config['lock_dir'])) {
-        $if_header = $_SERVER['HTTP_IF'] ?? '';
-        if (!validate_lock_token($dest_path, $if_header, $config['lock_dir'])) {
-            dav_error(423, 'Locked');
-            return;
-        }
+    // Check for locks on either side, including files inside folders
+    $if_header = $_SERVER['HTTP_IF'] ?? '';
+    if (!locks_permit($path, $config['lock_dir'], $if_header)
+        || !locks_permit($dest_path, $config['lock_dir'], $if_header)) {
+        dav_error(423, 'Locked');
+        return;
     }
 
     // Perform move
     if (rename($path, $dest_path)) {
+        remove_gone_locks($path, $config['lock_dir']);
+        remove_gone_locks($dest_path, $config['lock_dir']);
         http_response_code(201);
         header('Content-Length: 0');
     } else {

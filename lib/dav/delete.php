@@ -25,19 +25,10 @@ function handle_delete(array $config, string $path): void {
         return;
     }
 
-    // Check if resource is locked
-    if (is_locked($path, $config['lock_dir'])) {
-        // Check for valid If header
-        $if_header = $_SERVER['HTTP_IF'] ?? '';
-        if (empty($if_header)) {
-            dav_error(423, 'Locked');
-            return;
-        }
-        // Validate lock token
-        if (!validate_lock_token($path, $if_header, $config['lock_dir'])) {
-            dav_error(423, 'Locked');
-            return;
-        }
+    // Check for locks on the resource or anything inside it
+    if (!locks_permit($path, $config['lock_dir'], $_SERVER['HTTP_IF'] ?? '')) {
+        dav_error(423, 'Locked');
+        return;
     }
 
     // Recursive delete
@@ -46,6 +37,8 @@ function handle_delete(array $config, string $path): void {
     } else {
         recursive_delete($path);
     }
+
+    remove_gone_locks($path, $config['lock_dir']);
 
     http_response_code(204);
     header('Content-Length: 0');

@@ -288,6 +288,54 @@ function is_locked(string $path, string $lock_dir = ''): bool {
 }
 
 /**
+ * Find live locks on a path or anything below it.
+ *
+ * @param string $path Resource path
+ * @param string $lock_dir Lock directory
+ * @return array Lock data keyed by lock file
+ */
+function find_locks(string $path, string $lock_dir): array {
+    $found = [];
+    // Not glob(): a lock directory containing "[" would match nothing
+    foreach (is_dir($lock_dir) ? scandir($lock_dir) : [] as $name) {
+        if (!str_ends_with($name, '.lock')) {
+            continue;
+        }
+        $file = $lock_dir . $name;
+        $data = json_decode((string) @file_get_contents($file), true);
+        if ($data && isset($data['path']) && $data['expires'] > time()
+            && path_within($data['path'], $path)) {
+            $found[$file] = $data;
+        }
+    }
+    return $found;
+}
+
+/**
+ * True if the If header holds the token of every lock at or below a path.
+ */
+function locks_permit(string $path, string $lock_dir, string $if_header): bool {
+    foreach (find_locks($path, $lock_dir) as $data) {
+        if (!str_contains($if_header, $data['token'])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * Drop the locks of resources that are gone, at or below a path.
+ */
+function remove_gone_locks(string $path, string $lock_dir): void {
+    clearstatcache();
+    foreach (find_locks($path, $lock_dir) as $file => $data) {
+        if (!file_exists($data['path'])) {
+            @unlink($file);
+        }
+    }
+}
+
+/**
  * Garbage collect expired locks.
  * 
  * @param string $lock_dir Lock directory

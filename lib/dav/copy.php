@@ -46,9 +46,8 @@ function handle_copy(array $config, string $path): void {
         return;
     }
 
-    // Check if destination is locked
-    if (is_locked($dest_path, $config['lock_dir'])
-        && !validate_lock_token($dest_path, $_SERVER['HTTP_IF'] ?? '', $config['lock_dir'])) {
+    // Check for locks on the destination or anything inside it
+    if (!locks_permit($dest_path, $config['lock_dir'], $_SERVER['HTTP_IF'] ?? '')) {
         dav_error(423, 'Locked');
         return;
     }
